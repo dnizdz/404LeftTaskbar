@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("404LeftTaskbar")]
 [assembly: AssemblyDescription("Left taskbar and classic Start menu for Windows 11")]
 [assembly: AssemblyCopyright("MIT License")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyFileVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.1.1.0")]
+[assembly: AssemblyFileVersion("0.1.1.0")]
 
 namespace LeftTaskbar
 {

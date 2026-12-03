@@ -192,8 +192,18 @@ namespace LeftTaskbar
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+
+        [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32.dll")] static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr hwnd, UIntPtr id, uint ms, IntPtr fn);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+        const uint WM_TIMER = 0x0113, WM_QUIT = 0x0012;
+
         readonly LowLevelProc proc; // kept as a field so the GC does not collect the callback
-        readonly IntPtr handle;
+        IntPtr handle;
+        uint hookThreadId;
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
 
         readonly Action onWinTap;
@@ -208,7 +218,40 @@ namespace LeftTaskbar
             this.onWinTap = onWinTap;
             this.onWinNumber = onWinNumber;
             proc = Callback;
-            handle = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+            // The hook lives on its own thread with its own message loop. Windows silently removes a
+            // low-level hook whose thread is slow to answer (about 1 s), so it must never share the UI thread.
+            var ready = new ManualResetEvent(false);
+            var t = new Thread(delegate ()
+            {
+                hookThreadId = GetCurrentThreadId();
+                Install();
+                SetTimer(IntPtr.Zero, UIntPtr.Zero, 30000, IntPtr.Zero); // safety net: re-register every 30 s
+                ready.Set();
+                MSG m;
+                while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (m.message == WM_TIMER) Install();
+                }
+                if (handle != IntPtr.Zero) UnhookWindowsHookEx(handle);
+            });
+            t.IsBackground = true;
+            t.Name = "WinKeyHook";
+            t.Start();
+            ready.WaitOne(2000);
+        }
+
+        // (Re)registers the hook. Windows gives no notice when it removes one, so this runs every 30 s.
+        void Install()
+        {
+            IntPtr fresh = SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
+            if (fresh == IntPtr.Zero)
+            {
+                Log.Error("keyboard hook registration failed, error " + Marshal.GetLastWin32Error());
+                return;
+            }
+            IntPtr old = handle;
+            handle = fresh;
+            if (old != IntPtr.Zero) UnhookWindowsHookEx(old);
         }
 
         IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -298,7 +341,7 @@ namespace LeftTaskbar
 
         public void Dispose()
         {
-            if (handle != IntPtr.Zero) UnhookWindowsHookEx(handle);
+            if (hookThreadId != 0) PostThreadMessage(hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
         }
     }
 
